@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
@@ -41,8 +42,13 @@ public class Exercise9Test extends ClassicOnlineStore {
          * Implement a {@link Collector} which can create a String with comma separated names shown in the assertion.
          * The collector will be used by serial stream.
          */
-        Supplier<Object> supplier = () -> new StringJoiner(",");
-        Collector<String, ?, String> toCsv = null;
+        Supplier<StringJoiner> supplier = () -> new StringJoiner(",");
+        BiConsumer<StringJoiner, String> accumulator = StringJoiner::add;
+        BinaryOperator<StringJoiner> combiner = StringJoiner::merge;
+        Function<StringJoiner, String> finisher = StringJoiner::toString;
+
+        Collector<String, StringJoiner, String> toCsv = Collector.of(supplier, accumulator, combiner, finisher);
+
         String nameAsCsv = customerList.stream().map(Customer::getName).collect(toCsv);
         assertThat(nameAsCsv, is("Joe,Steven,Patrick,Diana,Chris,Kathy,Alice,Andrew,Martin,Amy"));
     }
@@ -60,7 +66,30 @@ public class Exercise9Test extends ClassicOnlineStore {
 
 
 
-        Collector<Customer, ?, Map<String, Set<String>>> toItemAsKey = null;
+        Collector<Customer, ?, Map<String, Set<String>>> toItemAsKey = Collector.of(
+                // Supplier
+                ConcurrentHashMap::new,
+
+                // Accumulator
+                (map, customer) -> customer.getWantToBuy().forEach(item ->
+                        map.computeIfAbsent(item.getName(), k -> ConcurrentHashMap.newKeySet())
+                                .add(customer.getName())
+                ),
+
+                // Combiner (for parallels streams)
+                (map1, map2) -> {
+                    map2.forEach((key, valueSet) ->
+                            map1.merge(key, valueSet, (set1, set2) -> {
+                                set1.addAll(set2);
+                                return set1;
+                            })
+                    );
+                    return map1;
+                },
+                // Characteristic (optional but helpful for parallelism)
+                Collector.Characteristics.CONCURRENT,
+                Collector.Characteristics.UNORDERED
+        );
         Map<String, Set<String>> itemMap =
                 customerList.stream().parallel().collect(toItemAsKey);
 
